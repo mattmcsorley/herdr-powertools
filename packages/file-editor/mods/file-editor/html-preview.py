@@ -1,4 +1,5 @@
 """Serve one HTML file and its project assets to a local browser."""
+import functools
 import http.server
 import json
 import mimetypes
@@ -22,13 +23,27 @@ CSP = ("sandbox allow-same-origin; default-src 'none'; "
 READ_REMOTE = '''
 root=$(realpath -- "$1") && file=$(realpath -- "$2") || exit 1
 case "$file" in "${root%/}/"*) ;; *) exit 1 ;; esac
+if [ "$4" = strict ]; then
+  base=$(realpath -- "$5") || exit 1
+  case "$file" in
+    "${base%/}/"*) rel=${file#"${base%/}/"} inside=1 ;;
+    *) rel=${file#"${root%/}/"} inside= ;;
+  esac
+  case "/$rel" in */.*) exit 1 ;; esac
+  if [ -z "$inside" ] || [ "$6" != built ]; then
+    for dir in "$root" "${file%/*}"; do
+      git -C "$dir" -c core.fsmonitor=false check-ignore -q -- "$file" 2>/dev/null
+      case $? in 1) ;; 0) exit 1 ;; *) [ "$7" = repo ] && exit 1 ;; esac
+    done
+  fi
+fi
 [ -f "$file" ] && head -c "$3" "$file"
 '''
 
 
 class Project:
-    def __init__(self, path, machine, draft=None):
-        self.machine = machine
+    def __init__(self, path, machine, draft=None, strict=False):
+        self.machine, self.strict, self.ignores, self.repo = machine, strict, {}, False
         self.path = PurePosixPath(path) if machine else Path(path).resolve()
         self.root = self.path.parent
         self.draft = Path(draft) if draft else None
@@ -37,7 +52,7 @@ class Project:
             root = subprocess.check_output(git, stderr=subprocess.DEVNULL, timeout=6).decode().rstrip("\n")
             candidate = type(self.path)(root)
             if candidate.is_absolute() and self.path.is_relative_to(candidate):
-                self.root = candidate
+                self.root, self.repo = candidate, True
         except (OSError, subprocess.SubprocessError, UnicodeError):
             pass
 
@@ -46,20 +61,59 @@ class Project:
             return ["hc", "exec", "--on", self.machine, "--timeout", "6", "--", *args]
         return list(args)
 
+    def hidden(self, file):
+        base = self.path.parent
+        rel = file.relative_to(base if file.is_relative_to(base) else self.root)
+        return any(part.startswith(".") for part in rel.parts)
+
+    def check_ignore(self, path, default, nested=True):
+        result = False
+        for where in dict.fromkeys([self.root, path.parent] if nested else [self.root]):
+            git = self.command("git", "-C", str(where), "-c", "core.fsmonitor=false", "check-ignore", "-q", "--", str(path))
+            try:
+                code = subprocess.run(git, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL, timeout=6).returncode
+            except (OSError, subprocess.SubprocessError):
+                code = None
+            if code == 0:
+                return True
+            if code != 1:
+                result = result or default
+        return result
+
+    @functools.cached_property
+    def built(self):
+        base = self.path.parent
+        return base != self.root and self.check_ignore(base, False, nested=False)
+
+    def ignored(self, file):
+        if self.built and file.is_relative_to(self.path.parent):
+            return False
+        if file not in self.ignores:
+            self.ignores[file] = self.check_ignore(file, self.repo)
+        return self.ignores[file]
+
     def read(self, relative):
         if not relative or any(p in ("", ".", "..") or "\\" in p for p in relative.split("/")):
             raise FileNotFoundError
         file = self.root / relative
         if self.draft and file == self.path:
             return self.draft.read_bytes()
+        strict = self.strict and file != self.path
+        if strict and self.hidden(file):
+            raise FileNotFoundError
         if self.machine:
             data = subprocess.check_output(
-                self.command("sh", "-c", READ_REMOTE, "html-preview", str(self.root), str(file), str(MAX_ASSET + 1)),
+                self.command("sh", "-c", READ_REMOTE, "html-preview", str(self.root), str(file), str(MAX_ASSET + 1),
+                             "strict" if strict else "", str(self.path.parent),
+                             "built" if strict and self.built else "", "repo" if self.repo else ""),
                 stderr=subprocess.DEVNULL, timeout=8,
             )
         else:
             file = file.resolve()
             if not file.is_relative_to(self.root) or not file.is_file():
+                raise FileNotFoundError
+            if strict and (self.hidden(file) or self.ignored(file)):
                 raise FileNotFoundError
             with file.open("rb") as stream:
                 data = stream.read(MAX_ASSET + 1)
@@ -146,7 +200,7 @@ def snapshot(path, machine, draft, output, home):
 
 
 def serve(path, machine):
-    with Server(Project(path, machine), static=False) as server:
+    with Server(Project(path, machine, strict=True), static=False) as server:
         print(server.url, flush=True)
         sys.stdout.close()
         server.timeout = 15
