@@ -31,7 +31,7 @@ if [ "$4" = strict ]; then
   esac
   case "/$rel" in */.*) exit 1 ;; esac
   if [ -z "$inside" ] || [ "$6" != built ]; then
-    git -C "${file%/*}" -c core.fsmonitor=false check-ignore -q -- "$file" 2>/dev/null
+    git -C "$root" -c core.fsmonitor=false check-ignore -q -- "$file" 2>/dev/null
     case $? in 1) ;; 0) exit 1 ;; *) [ "$7" = repo ] && exit 1 ;; esac
   fi
 fi
@@ -64,25 +64,25 @@ class Project:
         rel = file.relative_to(base if file.is_relative_to(base) else self.root)
         return any(part.startswith(".") for part in rel.parts)
 
-    def check_ignore(self, path):
-        git = self.command("git", "-C", str(path.parent), "-c", "core.fsmonitor=false", "check-ignore", "-q", "--", str(path))
+    def check_ignore(self, path, default):
+        git = self.command("git", "-C", str(self.root), "-c", "core.fsmonitor=false", "check-ignore", "-q", "--", str(path))
         try:
             code = subprocess.run(git, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL, timeout=6).returncode
         except (OSError, subprocess.SubprocessError):
             code = None
-        return {0: True, 1: False}.get(code, self.repo)
+        return {0: True, 1: False}.get(code, default)
 
     @functools.cached_property
     def built(self):
         base = self.path.parent
-        return base != self.root and self.check_ignore(base)
+        return base != self.root and self.check_ignore(base, False)
 
     def ignored(self, file):
         if self.built and file.is_relative_to(self.path.parent):
             return False
         if file not in self.ignores:
-            self.ignores[file] = self.check_ignore(file)
+            self.ignores[file] = self.check_ignore(file, self.repo)
         return self.ignores[file]
 
     def read(self, relative):
