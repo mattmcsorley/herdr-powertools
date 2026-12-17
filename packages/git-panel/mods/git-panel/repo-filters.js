@@ -34,7 +34,7 @@ export async function noRepoFilters(root, on) {
   if (hit && now < hit.until) return hit.args;
   const r = await exec("git", ["config", "--includes", "--show-scope", "--null", "--get-regexp", "^filter\\."], { cwd: root, on, timeout: 10000 });
   if (r.code !== 0 && r.code !== 1) throw new Error(r.stderr.trim() || "Could not read the repository's Git config");
-  const args = r.code === 0 ? filterOverrides(r.stdout) : [];
+  const args = ["-c", "log.showSignature=false", ...(r.code === 0 ? filterOverrides(r.stdout) : [])];
   for (const [key, entry] of known) if (entry.until <= now) known.delete(key);
   known.set(at, { args, until: now + KEEP });
   return args;

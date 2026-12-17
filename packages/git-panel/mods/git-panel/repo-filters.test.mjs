@@ -86,3 +86,23 @@ test("overrides only the repository's own filter commands, and refuses a name -c
   assert.deepEqual([...filterOverrides("")], []);
   assert.throws(() => filterOverrides("local\0filter.a=b.clean\nevil\0"), /Refusing/);
 });
+
+test("a gpg program in the repository's config does not run when a read shows a signed commit", async (t) => {
+  const f = fixture(t);
+  const gpg = join(f.dir, "gpg.sh");
+  writeFileSync(gpg, `#!/bin/sh\necho ran >> '${join(f.dir, "marker")}'\nexit 1\n`, { mode: 0o755 });
+  const head = f.git("cat-file", "commit", "HEAD").replace(/^(committer .*)$/m, "$1\ngpgsig -----BEGIN PGP SIGNATURE-----\n x\n -----END PGP SIGNATURE-----");
+  const signed = spawnSync("git", ["hash-object", "-t", "commit", "-w", "--stdin"], { cwd: f.root, input: head, encoding: "utf8" }).stdout.trim();
+  f.git("config", "log.showSignature", "true");
+  f.git("config", "gpg.program", gpg);
+  await f.exec("git", [...READ, "show", "-s", "--format=%B", signed], { cwd: f.root });
+  assert.equal(f.ran(), true);
+  rmSync(join(f.dir, "marker"));
+  const { noRepoFilters } = functionsFrom(new URL("./repo-filters.js", import.meta.url), { exec: f.exec }, ["noRepoFilters"]);
+  const guard = await noRepoFilters(f.root, null);
+  for (const args of [["show", "-s", "--format=%B", signed], ["log", "-n1", "--format=%H", signed]]) {
+    const r = await f.exec("git", [...READ, ...guard, ...args], { cwd: f.root });
+    assert.equal(r.code, 0, r.stderr);
+  }
+  assert.equal(f.ran(), false);
+});
