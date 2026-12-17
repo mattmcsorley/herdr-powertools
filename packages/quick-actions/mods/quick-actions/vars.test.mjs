@@ -23,6 +23,8 @@ const HOSTILE = [
   "a\nb",
   "{ask:Label}",
 ];
+const PLAIN = ["main", "feature/x-1.2", "My Folder", "a@b:c%d+e=f,g~h", "ü漢字"];
+const SAFE_VALUE = /^[\p{L}\p{N}\p{M} _.\/:@%+=,~-]*$/u;
 const shq = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
 const has = (cmd, code = "exit 0") => spawnSync(cmd, ["-c", code]).status === 0;
 const SHELLS = ["sh", "bash", "zsh", "dash"].filter((s) => has(s));
@@ -56,8 +58,17 @@ const SH_CASES = [
 for (const shell of SHELLS) {
   for (const [name, template, want] of SH_CASES) {
     test(`${shell}: ${name} runs no value and keeps its text`, () => {
-      for (const v of HOSTILE) {
-        const r = run(shell, [], expand(template, { branch: v }, shell === "bash" || shell === "zsh" ? shell : "sh", {}), "sh");
+      const lang = shell === "bash" || shell === "zsh" ? shell : "sh";
+      for (const v of [...HOSTILE, ...PLAIN]) {
+        let text;
+        try {
+          text = expand(template, { branch: v }, lang, {});
+        } catch (e) {
+          assert.match(String(e.message), /can't go inside quotes safely/);
+          assert.ok(!SAFE_VALUE.test(v), `${JSON.stringify(v)} was refused`);
+          continue;
+        }
+        const r = run(shell, [], text, "sh");
         assert.equal(r.pwned, false, `${JSON.stringify(v)} ran`);
         assert.equal(r.code, 0, r.err);
         assert.equal(r.out, want(v), `value ${JSON.stringify(v)}`);
@@ -107,8 +118,14 @@ test("the script text does not depend on the values", () => {
   ];
   for (const [template, shell] of templates) {
     const plain = expand(template, { branch: "main", folder: "/p" }, shell, {}).split("\n");
-    for (const v of HOSTILE.filter((x) => !x.includes("\n"))) {
-      const hostile = expand(template, { branch: v, folder: v }, shell, {}).split("\n");
+    for (const v of [...HOSTILE, ...PLAIN].filter((x) => !x.includes("\n") && x !== "main")) {
+      let hostile;
+      try {
+        hostile = expand(template, { branch: v, folder: v }, shell, {}).split("\n");
+      } catch {
+        assert.ok(!SAFE_VALUE.test(v));
+        continue;
+      }
       assert.equal(hostile.length, plain.length);
       assert.equal(hostile.filter((line, i) => line !== plain[i]).length, 1, template);
     }
@@ -132,4 +149,15 @@ test("PowerShell quotes, here-strings and comments", () => {
   assert.deepEqual([...quoteContexts("# it's {date}\n{date}", true).values()], ["bare"]);
   assert.deepEqual([...quoteContexts("a {date} \"{date}\" '{date}' “{date}” ‘{date}’ <# \" #> {date}", true).values()], ["bare", "double", "single", "double", "single", "bare"]);
   assert.deepEqual([...quoteContexts("@\"\n{date}\n\"@\n@'\n{date}\n'@\n{date}", true).values()], ["double", "single", "bare"]);
+});
+
+test("a script the quote reader is unsure of takes only plain values", () => {
+  for (const template of ["echo $'it\\'s' \"{branch}\"", "echo $'{branch}'", "case x in x) echo {branch};; esac", "echo \"{branch}", "echo $(echo {branch}"]) {
+    assert.throws(() => expand(template, { branch: "x$(touch PWNED)" }, "sh", {}), /inside quotes safely/, template);
+    assert.doesNotThrow(() => expand(template, { branch: "main" }, "sh", {}), template);
+  }
+});
+
+test("a value outside quotes may hold anything", () => {
+  assert.doesNotThrow(() => expand("git switch {branch}", { branch: "x$(touch PWNED)" }, "sh", {}));
 });

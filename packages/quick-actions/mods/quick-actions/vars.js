@@ -74,6 +74,9 @@ export function expand(text, values, shell, answers = null) {
       value = answers ? answers[key] ?? def ?? "" : def ?? `<${key}>`;
     }
     const context = where?.get(at) ?? "bare";
+    if (where && (context !== "bare" || where.uncertain) && (answers || name !== undefined) && !SAFE.test(String(value))) {
+      throw new Error(`The value of ${m} can't go inside quotes safely. Put ${m} outside the quotes in the script.`);
+    }
     if (!defs.has(id)) defs.set(id, { value: String(value), raw: false, quoted: false });
     defs.get(id)[context === "bare" ? "raw" : "quoted"] = true;
     return reference(lang, id, context);
@@ -84,6 +87,9 @@ export function expand(text, values, shell, answers = null) {
   lines.splice(leadingLines(lines, lang), 0, prelude(lang, defs));
   return lines.join(nl);
 }
+
+// Inert at any depth of re-parsing (sh -c "…", eval, ssh) in sh, zsh and PowerShell.
+const SAFE = /^[\p{L}\p{N}\p{M} _.\/:@%+=,~-]*$/u;
 
 function reference(lang, id, context) {
   if (lang === "python" || lang === "node") return id;
@@ -156,23 +162,37 @@ export function quoteContexts(text, ps) {
       for (const at of tokens.keys()) if (at >= i && at < end) out.set(at, context);
       i = end + 1;
     }
+    out.uncertain = true;
     return text.length;
   };
+  if (!ps && /(^|[\s;&|(])case\s/.test(text)) out.uncertain = true;
   let i = 0;
   while (i < text.length) {
     const top = stack[stack.length - 1];
     if (tokens.has(i)) {
-      out.set(i, top.q);
+      if (top.q === "ansi") out.uncertain = true;
+      out.set(i, top.q === "ansi" ? "single" : top.q);
       i += tokens.get(i);
       continue;
     }
     const c = text[i];
+    if (top.q === "ansi") {
+      if (c === "\\") i++;
+      else if (c === "'") top.q = "bare";
+      i++;
+      continue;
+    }
     if (top.q === "single") {
       if (single(c)) top.q = "bare";
       i++;
       continue;
     }
     if (c === escape) {
+      i += 2;
+      continue;
+    }
+    if (!ps && c === "$" && text[i + 1] === "'" && top.q === "bare") {
+      top.q = "ansi";
       i += 2;
       continue;
     }
@@ -226,9 +246,11 @@ export function quoteContexts(text, ps) {
     else if (c === ")") {
       if (top.paren > 0) top.paren--;
       else if (top.kind === "cmd") stack.pop();
+      else out.uncertain = true;
     }
     i++;
   }
+  if (stack.length !== 1 || stack[0].q !== "bare" || docs.length) out.uncertain = true;
   return out;
 }
 
