@@ -22,13 +22,22 @@ CSP = ("sandbox allow-same-origin; default-src 'none'; "
 READ_REMOTE = '''
 root=$(realpath -- "$1") && file=$(realpath -- "$2") || exit 1
 case "$file" in "${root%/}/"*) ;; *) exit 1 ;; esac
+if [ "$4" = strict ]; then
+  base=$(realpath -- "$5") || exit 1
+  case "$file" in
+    "${base%/}/"*) rel=${file#"${base%/}/"} inside=1 ;;
+    *) rel=${file#"${root%/}/"} inside= ;;
+  esac
+  case "/$rel" in */.*) exit 1 ;; esac
+  [ -n "$inside" ] && [ "$6" = built ] || ! git -C "$root" check-ignore -q -- "$file" 2>/dev/null || exit 1
+fi
 [ -f "$file" ] && head -c "$3" "$file"
 '''
 
 
 class Project:
-    def __init__(self, path, machine, draft=None):
-        self.machine = machine
+    def __init__(self, path, machine, draft=None, strict=False):
+        self.machine, self.strict, self.ignores = machine, strict, {}
         self.path = PurePosixPath(path) if machine else Path(path).resolve()
         self.root = self.path.parent
         self.draft = Path(draft) if draft else None
@@ -46,20 +55,44 @@ class Project:
             return ["hc", "exec", "--on", self.machine, "--timeout", "6", "--", *args]
         return list(args)
 
+    def hidden(self, file):
+        base = self.path.parent
+        rel = file.relative_to(base if file.is_relative_to(base) else self.root)
+        return any(part.startswith(".") for part in rel.parts)
+
+    def ignored(self, file):
+        if file != self.path and file.is_relative_to(self.path.parent) and self.ignored(self.path):
+            return False
+        if file not in self.ignores:
+            git = self.command("git", "-C", str(self.root), "check-ignore", "-q", "--", str(file))
+            try:
+                self.ignores[file] = subprocess.run(git, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                                    stderr=subprocess.DEVNULL, timeout=6).returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                self.ignores[file] = False
+        return self.ignores[file]
+
     def read(self, relative):
         if not relative or any(p in ("", ".", "..") or "\\" in p for p in relative.split("/")):
             raise FileNotFoundError
         file = self.root / relative
         if self.draft and file == self.path:
             return self.draft.read_bytes()
+        strict = self.strict and file != self.path
+        if strict and self.hidden(file):
+            raise FileNotFoundError
         if self.machine:
             data = subprocess.check_output(
-                self.command("sh", "-c", READ_REMOTE, "html-preview", str(self.root), str(file), str(MAX_ASSET + 1)),
+                self.command("sh", "-c", READ_REMOTE, "html-preview", str(self.root), str(file), str(MAX_ASSET + 1),
+                             "strict" if strict else "", str(self.path.parent),
+                             "built" if strict and self.ignored(self.path) else ""),
                 stderr=subprocess.DEVNULL, timeout=8,
             )
         else:
             file = file.resolve()
             if not file.is_relative_to(self.root) or not file.is_file():
+                raise FileNotFoundError
+            if strict and (self.hidden(file) or self.ignored(file)):
                 raise FileNotFoundError
             with file.open("rb") as stream:
                 data = stream.read(MAX_ASSET + 1)
@@ -146,7 +179,7 @@ def snapshot(path, machine, draft, output, home):
 
 
 def serve(path, machine):
-    with Server(Project(path, machine), static=False) as server:
+    with Server(Project(path, machine, strict=True), static=False) as server:
         print(server.url, flush=True)
         sys.stdout.close()
         server.timeout = 15
