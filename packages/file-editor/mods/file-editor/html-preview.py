@@ -67,16 +67,19 @@ class Project:
         return any(part.startswith(".") for part in rel.parts)
 
     def check_ignore(self, path, default, nested=True):
-        for where in {self.root, path.parent} if nested else {self.root}:
+        result = False
+        for where in dict.fromkeys([self.root, path.parent] if nested else [self.root]):
             git = self.command("git", "-C", str(where), "-c", "core.fsmonitor=false", "check-ignore", "-q", "--", str(path))
             try:
                 code = subprocess.run(git, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                       stderr=subprocess.DEVNULL, timeout=6).returncode
             except (OSError, subprocess.SubprocessError):
                 code = None
+            if code == 0:
+                return True
             if code != 1:
-                return {0: True}.get(code, default)
-        return False
+                result = result or default
+        return result
 
     @functools.cached_property
     def built(self):
