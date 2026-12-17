@@ -22,6 +22,7 @@ A clone of Herdr's `files` panel (from version 0.1.21), without its preview (a c
 
 ## Behavior to preserve
 
+- `repoStatus()` passes `noRepoFilters()` (`repo-filters.js`, shared with Git Panel and Git Diff), so a checkout's own filter commands don't run when its folder is shown.
 - A menu can check launcher availability while it is open. It sends the selected action through `ops.request()` before its copy disappears, and the panel runs the action. The same holds for `spaces-sidebar`' `open.js`.
 - Nothing is overwritten. A rename or a move goes through the one `MOVE` script in `ops.js`, which refuses a name that exists (except a change of case of the same file). A copy goes through the one `COPY` script, which claims its name (`mkdir`, or a no-clobber create) before it copies: a duplicate takes the first free "copy" name, and a file from outside keeps its name or is refused. A new file or folder goes through the one `MAKE` script, which refuses a name that exists and creates with `mkdir` or a no-clobber create.
 - External apps and reveal apply to local files on macOS, Linux and Windows. The Trash and the file clipboard work on macOS and on Windows outside WSL mode (`ops.canTrash`, `ops.canShare`); `ops.trashName()` and `ops.filesApp()` give their names ("Recycle Bin", "File Explorer" on Windows). On another machine the menu offers file operations such as New File, New Folder, Rename and Duplicate, and drag still moves.

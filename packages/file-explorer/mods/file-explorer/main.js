@@ -28,6 +28,7 @@ import { fileIcon, folderIcon } from "./icons.js";
 import * as ops from "./ops.js";
 import { formatShortcut } from "./shortcut.js";
 import { sh } from "./sh.js";
+import { noRepoFilters } from "./repo-filters.js";
 
 const MOD = "file-explorer";
 // The mod that shows a file, one pane a tab, and what it reads in shared state (its header).
@@ -228,7 +229,7 @@ async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, 
         try {
           // Writes nothing under .git (index lock, fsmonitor cookie): the folder watch would see it.
           // An ignored folder is listed alone ("!! node_modules/"), not file by file.
-          next.status = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching"], { cwd: root, on });
+          next.status = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", ...await noRepoFilters(root, on), "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching"], { cwd: root, on });
         } catch (error) {
           next.error = error;
         } finally {
