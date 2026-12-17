@@ -1,4 +1,5 @@
 """Serve one HTML file and its project assets to a local browser."""
+import functools
 import http.server
 import json
 import mimetypes
@@ -29,7 +30,10 @@ if [ "$4" = strict ]; then
     *) rel=${file#"${root%/}/"} inside= ;;
   esac
   case "/$rel" in */.*) exit 1 ;; esac
-  [ -n "$inside" ] && [ "$6" = built ] || ! git -C "$root" -c core.fsmonitor=false check-ignore -q -- "$file" 2>/dev/null || exit 1
+  if [ -z "$inside" ] || [ "$6" != built ]; then
+    git -C "${file%/*}" -c core.fsmonitor=false check-ignore -q -- "$file" 2>/dev/null
+    case $? in 1) ;; 0) exit 1 ;; *) [ "$7" = repo ] && exit 1 ;; esac
+  fi
 fi
 [ -f "$file" ] && head -c "$3" "$file"
 '''
@@ -37,7 +41,7 @@ fi
 
 class Project:
     def __init__(self, path, machine, draft=None, strict=False):
-        self.machine, self.strict, self.ignores = machine, strict, {}
+        self.machine, self.strict, self.ignores, self.repo = machine, strict, {}, False
         self.path = PurePosixPath(path) if machine else Path(path).resolve()
         self.root = self.path.parent
         self.draft = Path(draft) if draft else None
@@ -46,7 +50,7 @@ class Project:
             root = subprocess.check_output(git, stderr=subprocess.DEVNULL, timeout=6).decode().rstrip("\n")
             candidate = type(self.path)(root)
             if candidate.is_absolute() and self.path.is_relative_to(candidate):
-                self.root = candidate
+                self.root, self.repo = candidate, True
         except (OSError, subprocess.SubprocessError, UnicodeError):
             pass
 
@@ -60,16 +64,25 @@ class Project:
         rel = file.relative_to(base if file.is_relative_to(base) else self.root)
         return any(part.startswith(".") for part in rel.parts)
 
+    def check_ignore(self, path):
+        git = self.command("git", "-C", str(path.parent), "-c", "core.fsmonitor=false", "check-ignore", "-q", "--", str(path))
+        try:
+            code = subprocess.run(git, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL, timeout=6).returncode
+        except (OSError, subprocess.SubprocessError):
+            code = None
+        return {0: True, 1: False}.get(code, self.repo)
+
+    @functools.cached_property
+    def built(self):
+        base = self.path.parent
+        return base != self.root and self.check_ignore(base)
+
     def ignored(self, file):
-        if file != self.path and file.is_relative_to(self.path.parent) and self.ignored(self.path):
+        if self.built and file.is_relative_to(self.path.parent):
             return False
         if file not in self.ignores:
-            git = self.command("git", "-C", str(self.root), "-c", "core.fsmonitor=false", "check-ignore", "-q", "--", str(file))
-            try:
-                self.ignores[file] = subprocess.run(git, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                                    stderr=subprocess.DEVNULL, timeout=6).returncode == 0
-            except (OSError, subprocess.SubprocessError):
-                self.ignores[file] = False
+            self.ignores[file] = self.check_ignore(file)
         return self.ignores[file]
 
     def read(self, relative):
@@ -85,7 +98,7 @@ class Project:
             data = subprocess.check_output(
                 self.command("sh", "-c", READ_REMOTE, "html-preview", str(self.root), str(file), str(MAX_ASSET + 1),
                              "strict" if strict else "", str(self.path.parent),
-                             "built" if strict and self.ignored(self.path) else ""),
+                             "built" if strict and self.built else "", "repo" if self.repo else ""),
                 stderr=subprocess.DEVNULL, timeout=8,
             )
         else:
