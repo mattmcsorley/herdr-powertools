@@ -62,19 +62,19 @@ const LANGUAGE = {
 // The rules of each language: how a value is written, how to join it with more text, how to stop on an error.
 const RULES = {
   ps: [
-    "- Each value becomes 1 PowerShell literal in quotes, so write a variable without quotes: cd {repo}, not cd \"{repo}\".",
+    "- Each value becomes 1 PowerShell variable (${QA_repo}), so write a variable without quotes: cd {repo}, not cd \"{repo}\". Don't start the script with param(): Quick Actions adds a line at the top.",
     "- To join a value and more text, use Join-Path {repo} 'dist' ({repo}\\dist gives 2 words). Put $ErrorActionPreference = 'Stop' at the top. After each program, check $LASTEXITCODE and stop on an error.",
   ],
   bash: [
-    "- Each value becomes 1 shell literal in quotes, so write a variable without quotes: cd {repo}, not cd \"{repo}\". {repo}/dist works.",
+    "- Each value becomes 1 quoted shell variable (\"${QA_repo}\"), so write a variable without quotes: cd {repo}, not cd \"{repo}\". {repo}/dist works.",
     "- Put set -euo pipefail at the top.",
   ],
   python: [
-    "- Each value becomes 1 Python string literal, so write a variable without quotes: repo = {repo}, not repo = \"{repo}\".",
+    "- Each value becomes 1 Python variable that holds a string (QA_repo), so write a variable without quotes: repo = {repo}, not repo = \"{repo}\".",
     "- Use os.path.join({repo}, \"dist\") to join a value and more text. Run programs with subprocess.run([...], check=True). Use sys.exit(1) on an error.",
   ],
   node: [
-    "- Each value becomes 1 JavaScript string literal, so write a variable without quotes: const repo = {repo}; not const repo = \"{repo}\";.",
+    "- Each value becomes 1 JavaScript constant that holds a string (QA_repo), so write a variable without quotes: const repo = {repo}; not const repo = \"{repo}\";.",
     "- Use path.join({repo}, \"dist\") to join a value and more text. Run programs with child_process.execFileSync(cmd, args, { stdio: \"inherit\" }). Set process.exitCode = 1 on an error.",
   ],
 };
@@ -89,7 +89,7 @@ export function writerTask(mode, path, what) {
     `It is ${LANGUAGE[lang] ?? LANGUAGE.bash}.`,
     mode === "edit" ? `What must change: ${what}` : `What the script must do: ${what}`,
     "",
-    "Variables: before each run, Quick Actions replaces these words in the text of the file:",
+    "Variables: before each run, Quick Actions replaces each of these words with a variable of the script's language, set on a line it adds at the top of the file:",
     ...VARIABLES.map(([n, tip]) => `- {${n}}: ${tip}`),
     "- {ask:Label} or {ask:Label=default}: Quick Actions asks the person for a value before the run (Label is the text of the question).",
     "",
@@ -97,7 +97,7 @@ export function writerTask(mode, path, what) {
     "- Write only this file. Do not run the script, and do not change other files.",
     "- The script runs in a terminal of the person, in the folder of that terminal.",
     ...(RULES[lang] ?? RULES.bash),
-    "- Write a variable only where a value can go, and nowhere else: not inside a string, a comment, an f-string or a ${...} of a template string. Put the value in a name first, then use the name.",
+    "- Write a variable only where a value can go, and nowhere else: not inside a string or a comment. Put the value in a name first, then use the name.",
     "- Other text in braces stays as it is.",
     "- Print a short line before each step.",
   ].join("\n");
