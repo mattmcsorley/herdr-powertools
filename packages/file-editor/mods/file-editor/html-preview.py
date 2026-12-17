@@ -29,7 +29,7 @@ if [ "$4" = strict ]; then
     *) rel=${file#"${root%/}/"} inside= ;;
   esac
   case "/$rel" in */.*) exit 1 ;; esac
-  [ -n "$inside" ] && [ "$6" = built ] || ! git -C "$root" check-ignore -q -- "$file" 2>/dev/null || exit 1
+  [ -n "$inside" ] && [ "$6" = built ] || ! git -C "$root" -c core.fsmonitor=false check-ignore -q -- "$file" 2>/dev/null || exit 1
 fi
 [ -f "$file" ] && head -c "$3" "$file"
 '''
@@ -64,7 +64,7 @@ class Project:
         if file != self.path and file.is_relative_to(self.path.parent) and self.ignored(self.path):
             return False
         if file not in self.ignores:
-            git = self.command("git", "-C", str(self.root), "check-ignore", "-q", "--", str(file))
+            git = self.command("git", "-C", str(self.root), "-c", "core.fsmonitor=false", "check-ignore", "-q", "--", str(file))
             try:
                 self.ignores[file] = subprocess.run(git, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                                     stderr=subprocess.DEVNULL, timeout=6).returncode == 0
