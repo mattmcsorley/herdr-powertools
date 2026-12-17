@@ -39,6 +39,7 @@ import * as review from "./review.js";
 import * as syntax from "./syntax.js";
 import * as wrap from "./wrap.js";
 import { guard } from "./git-guard.js";
+import { noRepoFilters } from "./repo-filters.js";
 import FilePicker, { FILE_PICK } from "./file-picker.js";
 import ReviewNotes from "./notes.js";
 import { needsGit, sh } from "./sh.js";
@@ -170,12 +171,12 @@ export default class GitDiff extends View {
   }
 
   git(args) {
-    return exec("git", [...READ, ...args], { cwd: this.req.root, on: this.req.on });
+    return this.gitOf(this.req, args);
   }
 
   // The same for the request `req`, which may no longer be the one shown when it answers.
-  gitOf(req, args) {
-    return exec("git", [...READ, ...args], { cwd: req.root, on: req.on });
+  async gitOf(req, args) {
+    return exec("git", [...READ, ...await noRepoFilters(req.root, req.on), ...args], { cwd: req.root, on: req.on });
   }
 
   // A request from the Git panel, or the one kept from last time.

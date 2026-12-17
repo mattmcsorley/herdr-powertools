@@ -8,6 +8,7 @@
 
 import { exec, home } from "herdr";
 import { READ } from "./git.js";
+import { noRepoFilters } from "./repo-filters.js";
 import { needsGit, sh } from "./sh.js";
 
 // With no saved choice, use the first model whose CLI is installed. A model's name is the
@@ -54,7 +55,8 @@ const cut = (text, most) => (text.length > most ? `${text.slice(0, most)}\n[… 
 // what is staged (else everything, untracked files too: what "Commit all" commits). `fresh`:
 // the untracked files' paths. Resolves with { stat, diff, added, earlier } or { error }.
 export async function gather({ root, on, staged, head, fresh, read }) {
-  const git = (args) => exec("git", [...READ, ...args], { cwd: root, on });
+  const guard = await noRepoFilters(root, on);
+  const git = (args) => exec("git", [...READ, ...guard, ...args], { cwd: root, on });
   const range = staged ? ["--cached"] : head ? ["HEAD"] : [];
   const plain = ["--no-ext-diff", "--no-textconv", "--no-color"];
   const [stat, diff, log] = await Promise.all([

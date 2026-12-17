@@ -26,6 +26,7 @@ import Failure from "./failure.js";
 import * as ops from "./ops.js";
 import * as hub from "./hub.js";
 import * as git from "./git.js";
+import { noRepoFilters } from "./repo-filters.js";
 import * as write from "./write.js";
 import * as checkout from "./checkout.js";
 import { sections, isFolded } from "./refs.js";
@@ -386,7 +387,8 @@ export default class GitPanel extends View {
       const was = this.context; this.reset(); this.context = was; this.stale = false; this.last = Date.now(); this.error = "Not a git repository"; return;
     }
     this.survey(cwd, on, folder);
-    const ask = (args) => exec("git", [...git.READ, ...args], { cwd: at.root, on });
+    const guard = await noRepoFilters(at.root, on);
+    const ask = (args) => exec("git", [...git.READ, ...guard, ...args], { cwd: at.root, on });
     const [status, refs, stashes, remotes, unstaged, staged] = await Promise.all([
       ask(git.statusArgs), ask(git.refArgs), ask(git.stashArgs), ask(["remote"]),
       ask(["diff", "--numstat", "-z", "--no-renames"]), ask(["diff", "--cached", "--numstat", "-z", "--no-renames"]),
@@ -472,7 +474,7 @@ export default class GitPanel extends View {
         for (let i = 0; i < roots.length; i += PEEK_AT_ONCE) {
           await Promise.all(roots.slice(i, i + PEEK_AT_ONCE).map(async (root) => {
             try {
-              const r = await exec("git", [...git.READ, ...git.statusArgs], { cwd: root, on, timeout: 10000 });
+              const r = await exec("git", [...git.READ, ...await noRepoFilters(root, on), ...git.statusArgs], { cwd: root, on, timeout: 10000 });
               if (r.code === 0) states[root] = stands(git.parseStatus(r.stdout));
             } catch { /* left out: the list shows it without */ }
           }));
@@ -533,7 +535,7 @@ export default class GitPanel extends View {
     const root = this.root, on = this.on, entry = { loading: true };
     this.details.set(key, entry);
     if (this.details.size > 60) this.details.delete(this.details.keys().next().value);
-    const ask = (args) => exec("git", [...git.READ, ...args], { cwd: root, on });
+    const ask = async (args) => exec("git", [...git.READ, ...await noRepoFilters(root, on), ...args], { cwd: root, on });
     this.spawn(async (cx) => {
       try {
         const parents = base ? [base] : stash ? [`${sha}^1`] : this.commits[this.index.get(sha)]?.parents ?? [];

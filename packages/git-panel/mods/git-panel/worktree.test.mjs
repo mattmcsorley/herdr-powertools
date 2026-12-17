@@ -50,7 +50,7 @@ function fixture(t) {
 function selected(root, chosen, exec) {
   // sh.js's `sh`, as git-guard imports it.
   const ops = functionsFrom(source("git-guard"), { exec, sh: (args, options) => exec("sh", args, options) }, ["probe", "guard"]);
-  const panel = view(source("main"), { ops, git, exec, lanes });
+  const panel = view(source("main"), { ops, git, exec, lanes, noRepoFilters: async () => [] });
   Object.assign(panel, {
     pin: { cwd: root, on: "test-machine" }, input: { value: () => "" }, find: { value: () => "", set_value() {} }, drafts: new Map(),
     pending: {}, bad: new Set(), choice: {}, watch() {}, survey() {}, load() {},
@@ -83,7 +83,7 @@ test("branch deletion errors offer checkout navigation or a refresh without retr
     return el;
   };
   const panel = view(source("main"), {
-    ops, checkout, git, exec, lanes, focused: () => ({ tab: "original" }),
+    ops, checkout, git, exec, lanes, noRepoFilters: async () => [], focused: () => ({ tab: "original" }),
     run: (command, args) => actions.push([command, { ...args }]),
     div: element, v_flex: element, h_flex: element, svg: element,
   });

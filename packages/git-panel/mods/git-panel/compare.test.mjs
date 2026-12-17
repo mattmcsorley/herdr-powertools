@@ -48,7 +48,7 @@ const fixture = (t) => {
   const scrolled = [];
   const { rows } = functionsFrom(source("menu"), { openOverlay() {}, ops: { request: (r) => { requested = r; } } }, ["rows"]);
   const panel = view(source("main"), {
-    git, exec, any: () => true, height: () => 100,
+    git, exec, noRepoFilters: async () => [], any: () => true, height: () => 100,
     openOverlay: (data) => { overlay = data; },
     focused: () => ({ tab: "tab", pane: "pane" }),
     panes: () => [{ tab: "tab", pane: "pane" }],

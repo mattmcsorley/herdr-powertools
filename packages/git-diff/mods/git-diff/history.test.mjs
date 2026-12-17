@@ -70,7 +70,7 @@ const fixture = (t, { page = history.PAGE, find = history.FIND } = {}) => {
   let state = {};
   const make = (host = {}) => view(new URL("./main.js", import.meta.url), {
     diff, review, syntax, wrap, history: { ...history, PAGE: page, FIND: find },
-    exec: async (command, args, o) => exec(command, args, o),
+    exec: async (command, args, o) => exec(command, args, o), noRepoFilters: async () => [],
     shared: (key) => state[key] ?? null, setShared: (key, value) => { state[key] = value; },
     watchFolder: () => Object.assign(new Promise(() => {}), { cancel() {} }),
     settings: () => ({}), spaces: () => [], panes: () => [{ tab: "tab", pane: "diff", mod: "git-diff" }], app: () => ({ active: true }),
